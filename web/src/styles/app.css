@@ -592,7 +592,15 @@ fieldset { min-width: 0; }
 /* plots */
 .plot { margin: var(--sp-4) 0; }
 .plot-title { font-weight: 700; margin-bottom: var(--sp-2); }
-.plot-surface { border-radius: var(--r-card); border: 1px solid var(--line); background: var(--plot-bg); overflow: hidden; }
+.plot-surface { position: relative; border-radius: var(--r-card); border: 1px solid var(--line); background: var(--plot-bg); overflow: hidden; }
+.plot-surface svg { cursor: crosshair; }
+.plot-tip { position: absolute; pointer-events: none; max-width: min(70%, 260px); padding: var(--sp-1) var(--sp-2); background: var(--surface); color: var(--text);
+  border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); font-size: var(--fs-xs); line-height: 1.35; }
+.plot-tip p { margin: 0; }
+.plot-tip b { font-weight: 700; }
+.plot-tip-head, .plot-tip-name { color: var(--muted); }
+.plot-tip-row { display: flex; align-items: flex-start; gap: 6px; margin-top: 2px; }
+.plot-tip-row i { flex: none; width: 12px; border-top: 2px solid; margin-top: 0.6em; }
 .plot-readout { font-size: var(--fs-sm); margin: var(--sp-2) 0 0; }
 .plot-foot { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--sp-2); margin-top: var(--sp-2); flex-wrap: wrap; }
 .legend { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); font-size: var(--fs-xs); color: var(--muted); }

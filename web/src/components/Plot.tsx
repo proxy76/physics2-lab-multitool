@@ -1,6 +1,6 @@
 // Purpose-built SVG plot (decision D3): error bars, fit lines, highlighted outliers, a residual panel,
 // and report-ready export (same renderer, print palette, fixed size).
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { Plot as PlotData } from "../lib/engineTypes";
@@ -98,15 +98,13 @@ function axisLabel(a: { label: string; unit: string }, k: number) {
   return unit ? `${a.label} (${unit})` : a.label;
 }
 
-export function PlotSvg({ plot, width, palette = SCREEN, selected, onSelect, residuals = true }: {
-  plot: PlotData;
-  width: number;
-  palette?: Palette;
-  selected?: string | null;
-  onSelect?: (id: string | null) => void;
-  residuals?: boolean;
-}) {
-  const P = palette;
+interface Layout {
+  mainH: number; resH: number; H: number; m: { l: number; r: number; t: number; b: number }; pw: number; ph: number;
+  xr: Range; yr: Range; xt: number[]; yt: number[]; kx: number; ky: number; stepx: number; stepy: number;
+  X: (v: number) => number; Y: (v: number) => number;
+}
+
+export function layout(plot: PlotData, width: number, residuals: boolean): Layout {
   const mainH = Math.round(Math.max(220, Math.min(420, width * 0.62)));
   const resH = residuals && plot.residuals ? 92 : 0;
   const m = { l: 62, r: 14, t: 14, b: 46 };
@@ -127,23 +125,117 @@ export function PlotSvg({ plot, width, palette = SCREEN, selected, onSelect, res
   const yr = range(ys, plot.yZero);
   const xt = niceTicks(xr.lo, xr.hi, Math.max(3, Math.round(pw / 80)));
   const yt = niceTicks(yr.lo, yr.hi, Math.max(3, Math.round(ph / 55)));
-  const X = (v: number) => m.l + ((v - xr.lo) / (xr.hi - xr.lo)) * pw;
-  const Y = (v: number) => m.t + ph - ((v - yr.lo) / (yr.hi - yr.lo)) * ph;
-  const kx = exponentOf(xt);
-  const ky = exponentOf(yt);
-  const stepx = xt.length > 1 ? xt[1] - xt[0] : 1;
-  const stepy = yt.length > 1 ? yt[1] - yt[0] : 1;
-  let pointSeries = 0;
+  return {
+    mainH, resH, H, m, pw, ph, xr, yr, xt, yt, kx: exponentOf(xt), ky: exponentOf(yt),
+    stepx: xt.length > 1 ? xt[1] - xt[0] : 1, stepy: yt.length > 1 ? yt[1] - yt[0] : 1,
+    X: (v) => m.l + ((v - xr.lo) / (xr.hi - xr.lo)) * pw,
+    Y: (v) => m.t + ph - ((v - yr.lo) / (yr.hi - yr.lo)) * ph,
+  };
+}
+
+const lineColor = (s: PlotData["series"][number], P: Palette) => (s.name.includes("drawn") ? P.series[2] : s.dash ? P.muted : P.fit);
+
+/** Colour of every "points" series, in the order the plot paints them (excluded points are muted). */
+function pointColors(plot: PlotData, P: Palette): (string | null)[] {
+  let n = 0;
+  return plot.series.map((s) => (s.kind !== "points" ? null : s.name === "excluded" ? P.muted : P.series[n++ % P.series.length]));
+}
+
+/** y of a polyline at x (linear between its vertices, so exact for a straight fit line), or null outside it. */
+export function lineYAt(s: { x: number[]; y: number[] }, x: number): number | null {
+  for (let i = 0; i + 1 < s.x.length; i++) {
+    const [x0, x1, y0, y1] = [s.x[i], s.x[i + 1], s.y[i], s.y[i + 1]];
+    if ((x - x0) * (x - x1) <= 0) return x1 === x0 ? y0 : y0 + ((y1 - y0) * (x - x0)) / (x1 - x0);
+  }
+  return s.x.length === 1 && s.x[0] === x ? s.y[0] : null;
+}
+
+/** Up to 6 significant digits, scientific (×10ⁿ) for very large or small values, typographic minus. */
+export function fmtNum(v: number): string {
+  if (!Number.isFinite(v)) return "—";
+  if (v === 0) return "0";
+  const a = Math.abs(v);
+  let out: string;
+  if (a >= 1e-3 && a < 1e6) out = String(Number(v.toPrecision(6)));
+  else {
+    const k = Math.floor(Math.log10(a));
+    let man = Number((v / Math.pow(10, k)).toPrecision(6));
+    let kk = k;
+    if (Math.abs(man) >= 10) { man /= 10; kk += 1; }
+    out = `${man}×10${sup(kk)}`;
+  }
+  return out.replace("-", "−");
+}
+
+export type Hover =
+  | { kind: "point"; sx: number; sy: number; name: string; x: number; y: number; color: string }
+  | { kind: "line"; sx: number; x: number; rows: { name: string; y: number; sy: number; color: string }[] };
+
+const HIT = 18; // px: a data point within this distance of the pointer wins over the lines
+
+/** What the pointer at (px, py) in SVG coordinates reads off the plot: the nearest data point, else every line at that x. */
+export function hoverAt(plot: PlotData, L: Layout, px: number, py: number, P: Palette = SCREEN): Hover | null {
+  const { m, pw, ph, X, Y } = L;
+  if (px < m.l || px > m.l + pw || py < m.t || py > m.t + ph) return null;
+  const colors = pointColors(plot, P);
+  type PointHover = Extract<Hover, { kind: "point" }>;
+  let best: PointHover | null = null;
+  let bestD = Infinity;
+  let nearestX: PointHover | null = null;
+  let nearestDX = Infinity;
+  for (const [si, s] of plot.series.entries()) {
+    if (s.kind !== "points" && s.kind !== "marker") continue;
+    for (const [i, x] of s.x.entries()) {
+      const sx = X(x);
+      const sy = Y(s.y[i]);
+      const h: PointHover = { kind: "point", sx, sy, name: s.labels?.[i] ?? s.label ?? s.name, x, y: s.y[i], color: colors[si] ?? P.series[0] };
+      const d = Math.hypot(sx - px, sy - py);
+      if (d < bestD) { bestD = d; best = h; }
+      if (Math.abs(sx - px) < nearestDX) { nearestDX = Math.abs(sx - px); nearestX = h; }
+    }
+  }
+  if (best && bestD <= HIT) return best;
+  const x = L.xr.lo + ((px - m.l) / pw) * (L.xr.hi - L.xr.lo);
+  const rows = plot.series.flatMap((s) => {
+    if (s.kind !== "line") return [];
+    const y = lineYAt(s, x);
+    return y == null ? [] : [{ name: s.name, y, sy: Y(y), color: lineColor(s, P) }];
+  });
+  if (rows.length) return { kind: "line", sx: px, x, rows };
+  return nearestX; // a points-only plot: snap to the nearest x
+}
+
+export function PlotSvg({ plot, width, palette = SCREEN, selected, onSelect, residuals = true, hover, onHover }: {
+  plot: PlotData;
+  width: number;
+  palette?: Palette;
+  selected?: string | null;
+  onSelect?: (id: string | null) => void;
+  residuals?: boolean;
+  hover?: Hover | null;
+  onHover?: (h: Hover | null, L: Layout) => void;
+}) {
+  const P = palette;
+  const L = layout(plot, width, residuals);
+  const { mainH, resH, H, m, pw, ph, xt, yt, X, Y, kx, ky, stepx, stepy } = L;
+  const colors = pointColors(plot, P);
 
   const resid = plot.residuals;
   const rz = resid ? resid.y : [];
   const rr = resid ? Math.max(...rz.map(Math.abs), 1e-300) * 1.25 : 1;
   const R0 = mainH + 22;
   const RY = (v: number) => R0 + resH / 2 - (v / rr) * (resH / 2 - 6);
+  const track = (ev: PointerEvent<SVGSVGElement>) => {
+    const r = ev.currentTarget.getBoundingClientRect();
+    const k = width / (r.width || width);
+    onHover?.(hoverAt(plot, L, (ev.clientX - r.left) * k, (ev.clientY - r.top) * k, P), L);
+  };
 
   return (
     <svg viewBox={`0 0 ${width} ${H}`} width={width} height={H} role="img" aria-label={plot.title} style={{ fontFamily: P.font, display: "block" }}
-      xmlns="http://www.w3.org/2000/svg" onClick={() => onSelect?.(null)}>
+      xmlns="http://www.w3.org/2000/svg" onClick={() => onSelect?.(null)}
+      onPointerMove={onHover ? track : undefined} onPointerDown={onHover ? track : undefined}
+      onPointerLeave={onHover ? (ev) => ev.pointerType === "mouse" && onHover(null, L) : undefined}>
       {P.bg !== "transparent" && <rect x={0} y={0} width={width} height={H} fill={P.bg} />}
       {/* millimetre grid inside the plot area */}
       <g>
@@ -171,7 +263,7 @@ export function PlotSvg({ plot, width, palette = SCREEN, selected, onSelect, res
       <g clipPath={`url(#clip-${plot.id})`}>
         {plot.series.map((s, si) =>
           s.kind === "line" ? (
-            <polyline key={si} fill="none" stroke={s.name.includes("drawn") ? P.series[2] : s.dash ? P.muted : P.fit} strokeWidth={s.dash ? 1.4 : 1.8}
+            <polyline key={si} fill="none" stroke={lineColor(s, P)} strokeWidth={s.dash ? 1.4 : 1.8}
               strokeDasharray={s.dash ? "6 5" : undefined} points={s.x.map((x, i) => `${X(x)},${Y(s.y[i])}`).join(" ")} />
           ) : null,
         )}
@@ -189,7 +281,7 @@ export function PlotSvg({ plot, width, palette = SCREEN, selected, onSelect, res
             </g>
           );
         if (s.kind !== "points") return null;
-        const color = s.name === "excluded" ? P.muted : P.series[pointSeries++ % P.series.length];
+        const color = colors[si]!;
         return (
           <g key={si}>
             {s.x.map((x, i) => {
@@ -211,6 +303,20 @@ export function PlotSvg({ plot, width, palette = SCREEN, selected, onSelect, res
           </g>
         );
       })}
+      {hover && (
+        <g pointerEvents="none">
+          {hover.kind === "line" ? (
+            <>
+              <line x1={hover.sx} x2={hover.sx} y1={m.t} y2={m.t + ph} stroke={P.muted} strokeWidth={1} strokeDasharray="3 3" />
+              {hover.rows.filter((r) => r.sy >= m.t && r.sy <= m.t + ph).map((r, i) => (
+                <circle key={i} cx={hover.sx} cy={r.sy} r={4} fill={r.color} stroke="var(--bg)" strokeWidth={2} />
+              ))}
+            </>
+          ) : (
+            <circle cx={hover.sx} cy={hover.sy} r={8} fill="none" stroke={P.text} strokeWidth={1.5} />
+          )}
+        </g>
+      )}
       {resid && resH > 0 && (
         <g>
           <rect x={m.l} y={R0} width={pw} height={resH} fill="none" stroke={P.axis} strokeWidth={1} />
@@ -243,11 +349,15 @@ export function Plot({ plot, selected, onSelect }: { plot: PlotData; selected?: 
   }, []);
   const legend = useMemo(() => plot.series.filter((s) => s.kind !== "marker"), [plot]);
   const sel = selected ? findPoint(plot, selected) : null;
+  const [hov, setHov] = useState<{ h: Hover; L: Layout } | null>(null);
+  useEffect(() => setHov(null), [plot, w]);
   return (
     <figure className="plot">
       <figcaption className="plot-title">{plot.title}</figcaption>
       <div ref={ref} className="plot-surface">
-        <PlotSvg plot={plot} width={w} selected={selected} onSelect={onSelect} />
+        <PlotSvg plot={plot} width={w} selected={selected} onSelect={onSelect} hover={hov?.h}
+          onHover={(h, L) => setHov(h ? { h, L } : null)} />
+        {hov && <PlotTip h={hov.h} L={hov.L} width={w} plot={plot} />}
       </div>
       {sel && (
         <p className="plot-readout num">
@@ -267,6 +377,37 @@ export function Plot({ plot, selected, onSelect }: { plot: PlotData; selected?: 
         </div>
       </div>
     </figure>
+  );
+}
+
+const withUnit = (v: number, unit: string) => (unit ? `${fmtNum(v)} ${unit}` : fmtNum(v));
+
+function TipRow({ color, lines, name }: { color: string; lines: string[]; name: string }) {
+  return (
+    <div className="plot-tip-row">
+      <i style={{ borderColor: color }} />
+      <div>{lines.map((l) => <p key={l}><b>{l}</b></p>)}<p className="plot-tip-name">{name}</p></div>
+    </div>
+  );
+}
+
+/** The hover readout: exact coordinates, values first, the series name after (a short stroke keys its colour). */
+function PlotTip({ h, L, width, plot }: { h: Hover; L: Layout; width: number; plot: PlotData }) {
+  const right = h.sx > width / 2;
+  const top = h.kind === "point" ? Math.min(Math.max(h.sy - 12, L.m.t), L.m.t + L.ph * 0.6) : L.m.t + 4;
+  const style = { top, ...(right ? { right: width - h.sx + 12 } : { left: h.sx + 12 }) };
+  const { x: ax, y: ay } = plot;
+  return (
+    <div className="plot-tip num" style={style} role="status">
+      {h.kind === "point" ? (
+        <TipRow color={h.color} lines={[`${ax.label} = ${withUnit(h.x, ax.unit)}`, `${ay.label} = ${withUnit(h.y, ay.unit)}`]} name={h.name} />
+      ) : (
+        <>
+          <p className="plot-tip-head">{ax.label} = <b>{withUnit(h.x, ax.unit)}</b></p>
+          {h.rows.map((r, i) => <TipRow key={i} color={r.color} lines={[`${ay.label} = ${withUnit(r.y, ay.unit)}`]} name={r.name} />)}
+        </>
+      )}
+    </div>
   );
 }
 
