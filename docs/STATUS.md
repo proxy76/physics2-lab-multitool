@@ -98,6 +98,22 @@ Brief milestones M0–M4 are complete, and most of M5 (device QA) is done. Every
 - `test_exp3_team_sheet` and `test_exp3_sheet_partial_and_graphical` check every number.
 - On a 390 px phone no formula block scrolls sideways (measured): long sums go 2–3 terms per line, and numerator/denominator get their own lines.
 
+## 2026-12-08: Exp 4 step-by-step Analysis tab (electron diffraction), from Team 4's final sheet
+
+- Source: three photos `WhatsApp Image 2026-12-07 at 10.23.2x PM*.jpeg` (not committed). The Analysis tab (`web/src/content/exp4Guide.tsx`, engine `exp4._sheet` → `extra.guide`) follows the sheet's order:
+  1. Table U | U^(−1/2) | D₁ inner/outer/mean | D₂ inner/outer/mean (sheet units kV, kV^(−1/2), cm), with every U^(−1/2) and mean written out.
+  2. One graph with both rings (scales for A4 landscape, points, legend). Optional graphical slope per ring → d.
+  3. LSM per ring: S_x, S_xx (shared), S_y, S_xy, numerator, denominator, m = (num/den)·10^(−1/2) m·V^½ (the sheet's 10^(−3/2), 10⁻², 10^(−7/2) factors).
+  4. S_yy, the bracket term by term, s_ε², s_m.
+  5. d = C/m and s_d = C·s_m/m² with C = 3.3·10⁻¹⁰ (eq. 4.8, as on the sheet; scaled by L/13.5 cm if L differs).
+  6. Rounding, conclusions table, guide values 2.13/1.23·10⁻¹⁰ m, d₁/d₂.
+- Precision: U^(−1/2) 4 significant digits (the sheet wrote 2 decimals), sums exact, m with 7 digits (s_ε² is a small difference), s_ε² 3 digits, s_m² 4, s_m 3, d 4, s_d 3.
+- The sheet's ring 1 is reproduced exactly with its own 2-decimal x (S_x = 2.53, S_xx = 1.2907, S_xy₁ = 6.178, m₁ = 1.665, d₁ = 1.982). Ring 2 has a slip: S_xy₂ = 10.7285, written 10.729, which moved m₂ from 2.321 to 2.336 and halved s_m₂. The tab warns about rounding the sums.
+- With 4-digit x: d₁ = (1.99 ± 0.06)·10⁻¹⁰ m, d₂ = (1.42 ± 0.07)·10⁻¹⁰ m, the same as the full-precision Results tab.
+- Run: a live panel on the measuring step and a new last step "Done" with a link to the Analysis tab. Graphical inputs at `graphical.r1|r2.{x1,y1,x2,y2}`.
+- Plot legend: each points series now shows its own colour (the D₁/D₂ plots had both dots orange).
+- `test_exp4_team_sheet` and `test_exp4_sheet_partial_and_graphical`. On a 390 px phone no formula block scrolls sideways (measured).
+
 ## Next steps
 
 1. **Push**, then check the first CI run, especially the Docker job and the Caddy e2e step (`git push origin main`).

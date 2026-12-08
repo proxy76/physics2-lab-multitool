@@ -605,7 +605,7 @@ fieldset { min-width: 0; }
 .plot-foot { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--sp-2); margin-top: var(--sp-2); flex-wrap: wrap; }
 .legend { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); font-size: var(--fs-xs); color: var(--muted); }
 .legend li::before { content: ""; display: inline-block; width: 14px; height: 0; border-top: 2px solid var(--fit); vertical-align: middle; margin-right: 6px; }
-.legend li[data-kind="points"]::before { width: 8px; height: 8px; border: 0; border-radius: 50%; background: var(--series-1); }
+.legend li[data-kind="points"]::before { width: 8px; height: 8px; border: 0; border-radius: 50%; background: var(--dot, var(--series-1)); }
 .legend li[data-dash]::before { border-top-style: dashed; border-color: var(--muted); }
 .plot-export { display: flex; gap: var(--sp-1); }
 

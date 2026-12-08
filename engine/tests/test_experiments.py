@@ -515,3 +515,69 @@ def test_exp3_sheet_partial_and_graphical():
     p["graphical"]["ryd"]["x2"] = "0.02"
     r = api.dispatch("exp3.analyze", p)
     assert not r["ok"] and r["error"]["field"] == "graphical.ryd.x2"
+
+
+# --- Exp 4: Team 4's final sheet (photos 2026-12-07) ----------------------------------------------
+EXP4_ROWS = [("3", "2.6", "3", "4.5", "4.9"), ("3.5", "2.4", "2.7", "4.3", "4.6"), ("4", "2.2", "2.6", "4", "4.4"),
+             ("4.5", "2", "2.5", "3.8", "4.1"), ("5", "1.9", "2.3", "3.6", "3.9")]
+
+
+def exp4_sheet():
+    return {"rows": [{"id": f"u{i}", "U": u, "d1_in": a, "d1_out": b, "d2_in": c, "d2_out": d} for i, (u, a, b, c, d) in enumerate(EXP4_ROWS)],
+            "L": "13.5", "C_mode": "codata"}
+
+
+def test_exp4_team_sheet():
+    from decimal import Decimal
+    from labcalc.experiments.exp4 import _ring_sheet
+    res = run("exp4", exp4_sheet())
+    g = res["extra"]["guide"]
+    assert g["stage"] == 2 and g["C"] == "3.3" and g["shared"]
+    # the table: U^(−1/2) with 4 significant digits (the sheet writes 2 decimals), D = (inner + outer)/2 as on the sheet
+    assert [r["x"] for r in g["rows"]] == ["0.5774", "0.5345", "0.5000", "0.4714", "0.4472"]
+    assert [r["D1"] for r in g["rows"]] == ["2.8", "2.55", "2.4", "2.25", "2.1"]
+    assert [r["D2"] for r in g["rows"]] == ["4.7", "4.45", "4.2", "3.95", "3.75"]
+    r1, r2 = g["rings"]["1"], g["rings"]["2"]
+    assert (r1["Sx"], r1["Sxx"], r1["Sy"], r1["Sxy"], r1["Syy"]) == ("2.5305", "1.29128681", "12.1", "6.179465", "29.575")
+    assert (r1["num"], r1["den"], r1["m"], r1["se2"], r1["sm"], r1["d"], r1["sd"]) == ("0.278275", "0.0530038", "1.660226", r"2.69\cdot10^{-8}", "0.0504", "1.988", "0.0603")
+    assert r1["report"] == "(1.99 ± 0.06)·10⁻¹⁰ m"
+    assert (r2["Sy"], r2["Sxy"], r2["Syy"], r2["m"], r2["sm"], r2["d"]) == ("21.05", "10.731335", "89.1975", "2.324704", "0.114", "1.420")
+    assert r2["report"] == "(1.42 ± 0.07)·10⁻¹⁰ m"
+    # the written chain agrees with the full-precision fit of the Results tab (C = 3.3 vs 3.311: 0.3 %)
+    assert abs(mpf(r1["d"]) * mpf("1e-10") - val(res, "d1")) < mpf("0.005") * val(res, "d1")
+    assert abs(mpf(r2["d"]) * mpf("1e-10") - val(res, "d2")) < mpf("0.005") * val(res, "d2")
+    # with the sheet's own 2-decimal U^(−1/2) the chain reproduces the sheet's ring 1 exactly ...
+    x = [Decimal(v) for v in ("0.58", "0.53", "0.5", "0.47", "0.45")]
+    t1 = _ring_sheet("1", x, [Decimal(v) for v in ("2.8", "2.55", "2.4", "2.25", "2.1")], Decimal("3.3"))
+    assert (t1["Sx"], t1["Sxx"], t1["Sxy"], t1["num"], t1["den"], t1["m4"], t1["d"]) == ("2.53", "1.2907", "6.178", "0.277", "0.0526", "1.665", "1.982")
+    # ... and shows the sheet's slip on ring 2: S_xy₂ = 10.7285 (the sheet wrote 10.729, hence m₂ = 2.336 instead of 2.321)
+    t2 = _ring_sheet("2", x, [Decimal(v) for v in ("4.7", "4.45", "4.2", "3.95", "3.75")], Decimal("3.3"))
+    assert (t2["Sxy"], t2["m4"]) == ("10.7285", "2.321")
+
+
+def test_exp4_sheet_partial_and_graphical():
+    p = exp4_sheet()
+    p["rows"] = p["rows"][:2]
+    g = run("exp4", p)["extra"]["guide"]
+    assert g["stage"] == 1 and g["rings"] == {} and len(g["rows"]) == 2
+    p = exp4_sheet()
+    p["rows"][1]["excluded"] = True
+    g = run("exp4", p)["extra"]["guide"]
+    assert g["rings"]["1"]["n"] == 4 and g["rows"][1]["excluded"]
+    p = exp4_sheet()
+    p["graphical"] = {"r1": {"x1": "0.45", "y1": "2.12", "x2": "0.58", "y2": "2.80"}}
+    g = run("exp4", p)["extra"]["guide"]
+    gr = g["rings"]["1"]["graphical"]
+    assert (gr["m"], gr["d"], gr["diff_pct"]) == ("1.654", "1.995", "0.35")
+    p["graphical"]["r1"]["x2"] = "0.45"
+    r = api.dispatch("exp4.analyze", p)
+    assert not r["ok"] and r["error"]["field"] == "graphical.r1.x2"
+    # U in V and D in mm give the same sheet (converted to kV and cm)
+    p = exp4_sheet()
+    p.update({"U_unit": "V", "D_unit": "mm"})
+    for r_ in p["rows"]:
+        r_["U"] = str(int(float(r_["U"]) * 1000))
+        for k in ("d1_in", "d1_out", "d2_in", "d2_out"):
+            r_[k] = str(float(r_[k]) * 10)
+    g = run("exp4", p)["extra"]["guide"]
+    assert g["rings"]["1"]["report"] == "(1.99 ± 0.06)·10⁻¹⁰ m" and g["rows"][0]["x"] == "0.5774"

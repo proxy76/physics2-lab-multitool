@@ -1,10 +1,12 @@
 import type { ExperimentDef } from "./types";
+import { Exp4Analysis, measurePanel, resultPanel } from "./exp4Guide";
 
 const U = ["3.0", "3.5", "4.0", "4.5", "5.0"];
 const empty = () => ({
   rows: U.map((u, i) => ({ id: `u${i}`, U: u, d1_in: "", d1_out: "", d2_in: "", d2_out: "" })),
   L: "13.5",
   C_mode: "codata",
+  graphical: { r1: {}, r2: {} },
 });
 
 export const exp4: ExperimentDef = {
@@ -62,11 +64,22 @@ export const exp4: ExperimentDef = {
       how: "Recommended U: 3.0, 3.5, 4.0, 4.5, 5.0 kV (matches Q3; add 2.5 kV if the rings are clear). RD holds the caliper against the bulb, through the centre, and reads inner and outer diameter of ring 1 and ring 2 quickly. Define the edges the same way every time.",
       safety: "Never above 5 kV. Lower U right after the reading — the central spot burns the screen.",
       entry: { kind: "row", table: "rows", fields: ["U", "d1_in", "d1_out", "d2_in", "d2_out"], pick: true, addLabel: "Add a voltage" },
+      cells: [
+        { name: "U", text: "the accelerating voltage read on the supply's display, in kV" },
+        { name: "D₁ inner / outer", text: "the small ring: diameter across its inner edge and across its outer edge, through the centre, in cm" },
+        { name: "D₂ inner / outer", text: "the large ring, measured the same way" },
+      ],
       decision: "If D₂/D₁ is far from 1.73 or a point is flagged, re-measure that voltage.",
       live: "plot",
+      panel: measurePanel,
     },
     { id: "second", role: ["RD"], title: "Optional: a second person measures the same rings", optional: true, how: "Average both readings before typing them." },
     { id: "finish", role: ["OP"], title: "Turn U down to 0, switch off and unplug" },
+    {
+      id: "done", role: ["ALL"], title: "Done: check d₁ and d₂, then open the step-by-step analysis", expanded: true,
+      how: "The app has already worked through the guide's §4.5–4.7 with your readings. The **Analysis** tab writes every calculation of the final sheet with your numbers: the table with U^(−1/2) and the mean diameters, the graph of both rings with scales, the least squares for m₁ and m₂ with their uncertainties, d₁ and d₂ with error propagation, and the conclusions.",
+      panel: resultPanel,
+    },
   ],
   cheat: [
     "Supply OFF, knob fully left. ON, wait 1 min.",
@@ -74,6 +87,7 @@ export const exp4: ExperimentDef = {
     "For U = 3.0 … 5.0 kV (step 0.5): set U → measure inner/outer D₁, D₂ through the centre → LOWER U.",
     "Check D₂/D₁ ≈ 1.73 for every U.",
     "U to 0, off, unplug.",
+    "Analysis tab: the whole sheet (table, graph, LSM m₁, m₂ ± s_m, d₁, d₂ ± σ) with your numbers.",
   ],
   tables: [
     {
@@ -95,6 +109,7 @@ export const exp4: ExperimentDef = {
     { path: "C_mode", label: "Constant C", options: [{ value: "codata", label: "2Lh/√(2mₑe) from the selected constants" }, { value: "guide", label: "3.3×10⁻¹⁰ (eq. 4.8)" }] },
   ],
   initialData: empty,
+  analysis: Exp4Analysis,
   headline: [{ key: "d1", label: "d₁" }, { key: "d2", label: "d₂" }, { key: "d1_d2", label: "d₁/d₂" }],
   complete: (d) => (d.rows || []).filter((r: Record<string, string>) => r.U && r.d1_in && r.d2_in).length >= 3,
   questions: [

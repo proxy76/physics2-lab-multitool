@@ -1,6 +1,6 @@
 // Purpose-built SVG plot (decision D3): error bars, fit lines, highlighted outliers, a residual panel,
 // and report-ready export (same renderer, print palette, fixed size).
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { Plot as PlotData } from "../lib/engineTypes";
@@ -347,7 +347,11 @@ export function Plot({ plot, selected, onSelect }: { plot: PlotData; selected?: 
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const legend = useMemo(() => plot.series.filter((s) => s.kind !== "marker"), [plot]);
+  // each points series in its own colour, as drawn (D₁ and D₂ on one plot)
+  const legend = useMemo(() => {
+    const colors = pointColors(plot, SCREEN);
+    return plot.series.map((s, i) => ({ s, dot: colors[i] })).filter(({ s }) => s.kind !== "marker");
+  }, [plot]);
   const sel = selected ? findPoint(plot, selected) : null;
   const [hov, setHov] = useState<{ h: Hover; L: Layout } | null>(null);
   useEffect(() => setHov(null), [plot, w]);
@@ -367,8 +371,8 @@ export function Plot({ plot, selected, onSelect }: { plot: PlotData; selected?: 
       )}
       <div className="plot-foot">
         <ul className="legend">
-          {legend.map((s, i) => (
-            <li key={i} data-kind={s.kind} data-dash={s.dash ? "1" : undefined}>{s.name}</li>
+          {legend.map(({ s, dot }, i) => (
+            <li key={i} data-kind={s.kind} data-dash={s.dash ? "1" : undefined} style={dot ? ({ "--dot": dot } as CSSProperties) : undefined}>{s.name}</li>
           ))}
         </ul>
         <div className="plot-export">
